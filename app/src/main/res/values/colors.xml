@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- HCI Color Semantics:
+         Teal/Green = Sale, Restock, Primary Actions
+         Amber/Gold = Price Override, Custom Return Reason, Peak Month
+         Red        = Defective / Non-Functioning / Errors -->
+    <color name="brand_teal">#007791</color>
+    <color name="brand_teal_dark">#005B6F</color>
+    <color name="brand_teal_light">#E0F2F6</color>
+    <color name="status_green">#15803D</color>
+    <color name="status_green_bg">#DCFCE7</color>
+
+    <color name="status_amber">#D97706</color>
+    <color name="status_amber_bg">#FEF3C7</color>
+
+    <color name="status_red">#DC2626</color>
+    <color name="status_red_bg">#FEE2E2</color>
+
+    <color name="surface_bg">#F8FAFC</color>
+    <color name="card_bg">#FFFFFF</color>
+    <color name="text_primary">#0F172A</color>
+    <color name="text_secondary">#475569</color>
+    <color name="divider">#E2E8F0</color>
+    <color name="white">#FFFFFF</color>
+    <color name="navy_header">#1B365D</color>
+</resources>

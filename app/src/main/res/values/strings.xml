@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Shop Inventory</string>
+    <string name="app_subtitle">Offline Shop Inventory &amp; Quick-Sell v1.0</string>
+
+    <!-- Navigation -->
+    <string name="nav_home">Home / Sell</string>
+    <string name="nav_inventory">Inventory</string>
+    <string name="nav_returns">Returns</string>
+    <string name="nav_sales">Sales</string>
+    <string name="menu_admin">Admin Panel</string>
+    <string name="menu_logout">Log Out</string>
+
+    <!-- Auth -->
+    <string name="login_title">Shop Inventory System</string>
+    <string name="login_hint">Default first-time Admin: admin / admin1</string>
+    <string name="force_pwd_title">Update Admin Credentials</string>
+    <string name="force_pwd_subtitle">For shop security, please replace the default admin1 password before opening the dashboard.</string>
+
+    <!-- Quick Sell & Checkout -->
+    <string name="haste_sell_btn">Haste-Mode Camera Sell</string>
+    <string name="sold_at_standard_price">Sold at Standard Price?</string>
+    <string name="confirm_sale">Confirm Sale</string>
+
+    <!-- Return Reasons (4 mandatory options per Spec Section 5.4) -->
+    <string name="reason_non_functioning">1. Non-Functioning Product (Flag Defective)</string>
+    <string name="reason_refund">2. No problem, just returned for a refund</string>
+    <string name="reason_exchange">3. Came to buy this product instead of a different one</string>
+    <string name="reason_others">4. Others (Specify exact reason)</string>
+</resources>
