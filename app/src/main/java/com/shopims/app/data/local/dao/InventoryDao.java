@@ -142,6 +142,9 @@ public interface InventoryDao {
             "WHERE item_id = :itemId")
     void incrementStock(long itemId, int qty, long updatedAt);
 
+    @Query("UPDATE items SET model_id = NULL, updated_at = :updatedAt WHERE group_id = :groupId AND model_id IS NOT NULL")
+    void clearModelsForGroupItems(long groupId, long updatedAt);
+
     @Query("SELECT COUNT(*) FROM items WHERE stock_quantity <= :threshold")
     LiveData<Integer> observeLowStockCount(int threshold);
 }

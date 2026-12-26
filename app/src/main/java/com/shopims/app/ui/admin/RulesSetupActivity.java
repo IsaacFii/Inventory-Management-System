@@ -2,11 +2,14 @@ package com.shopims.app.ui.admin;
 
 import android.os.Bundle;
 import android.view.LayoutInflater;
+import android.view.View;
 import android.view.ViewGroup;
+import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
 import android.widget.Toast;
 
 import androidx.annotation.NonNull;
+import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
@@ -14,6 +17,7 @@ import androidx.recyclerview.widget.RecyclerView;
 import com.shopims.app.ShopImsApplication;
 import com.shopims.app.data.local.entity.ClassificationRuleEntity;
 import com.shopims.app.data.local.entity.ItemGroupEntity;
+import com.shopims.app.data.local.entity.ItemModelEntity;
 import com.shopims.app.data.repository.InventoryRepository;
 import com.shopims.app.databinding.ActivityRulesSetupBinding;
 import com.shopims.app.databinding.ItemRuleRowBinding;
@@ -24,8 +28,8 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Admin-only setup screen for Groups, Models (with optional default standard prices),
- * and the Smart Camera OCR Knowledge Base rules.
+ * Admin-only setup screen for Categories (Groups), Models (with optional default standard prices),
+ * removal of Categories/Models, and the Smart Camera OCR Knowledge Base rules.
  */
 public class RulesSetupActivity extends AppCompatActivity {
 
@@ -33,7 +37,10 @@ public class RulesSetupActivity extends AppCompatActivity {
     private InventoryRepository repository;
 
     private final List<ItemGroupEntity> groups = new ArrayList<>();
+    private final List<ItemModelEntity> allModels = new ArrayList<>();
+    private final List<ItemModelEntity> selectedGroupModels = new ArrayList<>();
     private final Map<Long, String> groupNamesById = new HashMap<>();
+    private Long selectedGroupId = null;
     private RuleAdapter ruleAdapter;
 
     @Override
@@ -61,23 +68,59 @@ public class RulesSetupActivity extends AppCompatActivity {
             groups.clear();
             groupNamesById.clear();
             List<String> labels = new ArrayList<>();
+            int targetIndex = 0;
             if (loadedGroups != null) {
                 groups.addAll(loadedGroups);
-                for (ItemGroupEntity g : loadedGroups) {
+                for (int i = 0; i < loadedGroups.size(); i++) {
+                    ItemGroupEntity g = loadedGroups.get(i);
                     groupNamesById.put(g.groupId, g.groupName);
                     labels.add(g.groupName);
+                    if (selectedGroupId != null && g.groupId == selectedGroupId) {
+                        targetIndex = i;
+                    }
                 }
             }
             if (labels.isEmpty()) {
-                labels.add("Create a Group first");
+                labels.add("Create a Category first");
+                selectedGroupId = null;
+                binding.btnDeleteGroup.setVisibility(View.GONE);
+            } else {
+                selectedGroupId = groups.get(targetIndex).groupId;
+                binding.btnDeleteGroup.setVisibility(View.VISIBLE);
             }
             ArrayAdapter<String> spinnerAdapter = new ArrayAdapter<>(
                     this,
                     android.R.layout.simple_spinner_dropdown_item,
                     labels
             );
+            binding.spModelParentGroup.setOnItemSelectedListener(null);
             binding.spModelParentGroup.setAdapter(spinnerAdapter);
+            binding.spModelParentGroup.setSelection(targetIndex, false);
+            binding.spModelParentGroup.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+                @Override
+                public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
+                    if (!groups.isEmpty() && position >= 0 && position < groups.size()) {
+                        selectedGroupId = groups.get(position).groupId;
+                        binding.btnDeleteGroup.setVisibility(View.VISIBLE);
+                    } else {
+                        selectedGroupId = null;
+                        binding.btnDeleteGroup.setVisibility(View.GONE);
+                    }
+                    refreshExistingModelsSpinner();
+                }
+
+                @Override
+                public void onNothingSelected(AdapterView<?> parent) {
+                }
+            });
+            refreshExistingModelsSpinner();
             ruleAdapter.notifyDataSetChanged();
+        });
+
+        repository.observeAllModels().observe(this, loadedModels -> {
+            allModels.clear();
+            if (loadedModels != null) allModels.addAll(loadedModels);
+            refreshExistingModelsSpinner();
         });
 
         repository.observeAllRules().observe(this, ruleAdapter::submitList);
@@ -96,8 +139,36 @@ public class RulesSetupActivity extends AppCompatActivity {
                 }));
 
         binding.btnAddGroup.setOnClickListener(v -> addGroup());
+        binding.btnDeleteGroup.setOnClickListener(v -> confirmDeleteSelectedGroup());
         binding.btnAddModel.setOnClickListener(v -> addModel());
+        binding.btnDeleteModel.setOnClickListener(v -> confirmDeleteSelectedModel());
         binding.btnAddRule.setOnClickListener(v -> addManualRule());
+    }
+
+    private void refreshExistingModelsSpinner() {
+        selectedGroupModels.clear();
+        if (selectedGroupId != null) {
+            for (ItemModelEntity m : allModels) {
+                if (m.groupId == selectedGroupId) {
+                    selectedGroupModels.add(m);
+                }
+            }
+        }
+        if (selectedGroupModels.isEmpty()) {
+            binding.layoutExistingModelsRow.setVisibility(View.GONE);
+            return;
+        }
+        binding.layoutExistingModelsRow.setVisibility(View.VISIBLE);
+        List<String> labels = new ArrayList<>();
+        for (ItemModelEntity m : selectedGroupModels) {
+            labels.add(m.modelName);
+        }
+        ArrayAdapter<String> modelAdapter = new ArrayAdapter<>(
+                this,
+                android.R.layout.simple_spinner_dropdown_item,
+                labels
+        );
+        binding.spExistingModels.setAdapter(modelAdapter);
     }
 
     private void addGroup() {
@@ -107,9 +178,10 @@ public class RulesSetupActivity extends AppCompatActivity {
             @Override
             public void onSuccess(Long id) {
                 runOnUiThread(() -> {
+                    selectedGroupId = id;
                     binding.etGroupName.setText("");
                     binding.etGroupDefaultPrice.setText("");
-                    Toast.makeText(RulesSetupActivity.this, "Group added!", Toast.LENGTH_SHORT).show();
+                    Toast.makeText(RulesSetupActivity.this, "Category added!", Toast.LENGTH_SHORT).show();
                 });
             }
 
@@ -120,9 +192,39 @@ public class RulesSetupActivity extends AppCompatActivity {
         });
     }
 
+    private void confirmDeleteSelectedGroup() {
+        if (groups.isEmpty()) return;
+        int pos = binding.spModelParentGroup.getSelectedItemPosition();
+        if (pos < 0 || pos >= groups.size()) return;
+        ItemGroupEntity target = groups.get(pos);
+
+        new AlertDialog.Builder(this)
+                .setTitle("Remove Category")
+                .setMessage("Remove category \"" + target.groupName + "\" and all its models?\n\n"
+                        + "Existing items in this category will stay in inventory as Uncategorized.")
+                .setPositiveButton("Remove", (dialog, which) ->
+                        repository.deleteGroup(target.groupId, new InventoryRepository.ResultCallback<Void>() {
+                            @Override
+                            public void onSuccess(Void unused) {
+                                runOnUiThread(() -> {
+                                    selectedGroupId = null;
+                                    Toast.makeText(RulesSetupActivity.this,
+                                            "Category \"" + target.groupName + "\" removed.", Toast.LENGTH_SHORT).show();
+                                });
+                            }
+
+                            @Override
+                            public void onError(String message) {
+                                runOnUiThread(() -> Toast.makeText(RulesSetupActivity.this, message, Toast.LENGTH_LONG).show());
+                            }
+                        }))
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
     private void addModel() {
         if (groups.isEmpty()) {
-            Toast.makeText(this, "Please create a Group first.", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, "Please create a Category first.", Toast.LENGTH_SHORT).show();
             return;
         }
         int pos = binding.spModelParentGroup.getSelectedItemPosition();
@@ -147,6 +249,33 @@ public class RulesSetupActivity extends AppCompatActivity {
                 runOnUiThread(() -> Toast.makeText(RulesSetupActivity.this, message, Toast.LENGTH_SHORT).show());
             }
         });
+    }
+
+    private void confirmDeleteSelectedModel() {
+        if (selectedGroupModels.isEmpty()) return;
+        int pos = binding.spExistingModels.getSelectedItemPosition();
+        if (pos < 0 || pos >= selectedGroupModels.size()) return;
+        ItemModelEntity target = selectedGroupModels.get(pos);
+
+        new AlertDialog.Builder(this)
+                .setTitle("Remove Model")
+                .setMessage("Remove model \"" + target.modelName + "\"?\n\n"
+                        + "Items using this model will stay in their category. If fewer than 2 models remain, models will no longer appear for this category.")
+                .setPositiveButton("Remove", (dialog, which) ->
+                        repository.deleteModel(target.modelId, new InventoryRepository.ResultCallback<Integer>() {
+                            @Override
+                            public void onSuccess(Integer remainingCount) {
+                                runOnUiThread(() -> Toast.makeText(RulesSetupActivity.this,
+                                        "Model \"" + target.modelName + "\" removed.", Toast.LENGTH_SHORT).show());
+                            }
+
+                            @Override
+                            public void onError(String message) {
+                                runOnUiThread(() -> Toast.makeText(RulesSetupActivity.this, message, Toast.LENGTH_LONG).show());
+                            }
+                        }))
+                .setNegativeButton("Cancel", null)
+                .show();
     }
 
     private void addManualRule() {
@@ -209,7 +338,7 @@ public class RulesSetupActivity extends AppCompatActivity {
             holder.binding.tvRuleKeyword.setText("\"" + rule.keywordPattern + "\" (Priority " + rule.priority + ")");
 
             String target = rule.targetGroupId != null
-                    ? "Assigns to Group: " + groupNamesById.getOrDefault(rule.targetGroupId, "#" + rule.targetGroupId)
+                    ? "Assigns to Category: " + groupNamesById.getOrDefault(rule.targetGroupId, "#" + rule.targetGroupId)
                     : "Direct Item / Uncategorized alias";
             holder.binding.tvRuleTarget.setText(target);
             holder.binding.btnDeleteRule.setOnClickListener(v -> repository.deleteRule(rule));

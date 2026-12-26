@@ -198,9 +198,9 @@
                     style="@style/Widget.Material3.Button.TonalButton"
                     android:layout_width="wrap_content"
                     android:layout_height="44dp"
-                    android:layout_marginStart="6dp"
+                    android:layout_marginStart="4dp"
                     android:minWidth="0dp"
-                    android:paddingHorizontal="12dp"
+                    android:paddingHorizontal="10dp"
                     android:text="+ New" />
 
                 <com.google.android.material.button.MaterialButton
@@ -208,10 +208,21 @@
                     style="?attr/materialButtonOutlinedStyle"
                     android:layout_width="wrap_content"
                     android:layout_height="44dp"
-                    android:layout_marginStart="6dp"
+                    android:layout_marginStart="4dp"
                     android:minWidth="0dp"
-                    android:paddingHorizontal="10dp"
+                    android:paddingHorizontal="8dp"
                     android:text="Rename"
+                    android:visibility="gone" />
+
+                <ImageButton
+                    android:id="@+id/btnDeleteCategory"
+                    android:layout_width="40dp"
+                    android:layout_height="44dp"
+                    android:layout_marginStart="2dp"
+                    android:background="?attr/selectableItemBackgroundBorderless"
+                    android:contentDescription="Remove selected category"
+                    android:padding="6dp"
+                    android:src="@drawable/ic_delete"
                     android:visibility="gone" />
             </LinearLayout>
 
@@ -226,15 +237,35 @@
                 android:textSize="12sp"
                 android:visibility="gone" />
 
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/btnEnableModels"
-                style="?attr/materialButtonOutlinedStyle"
-                android:layout_width="wrap_content"
-                android:layout_height="42dp"
+            <LinearLayout
+                android:id="@+id/layoutSingleModelActions"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
                 android:layout_marginTop="6dp"
-                android:text="+ Add Models (if 2+ models)"
-                android:textSize="12sp"
-                android:visibility="gone" />
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:visibility="gone">
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnEnableModels"
+                    style="?attr/materialButtonOutlinedStyle"
+                    android:layout_width="wrap_content"
+                    android:layout_height="42dp"
+                    android:text="+ Add Models (if 2+ models)"
+                    android:textSize="12sp" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnRemoveSingleModel"
+                    style="?attr/materialButtonOutlinedStyle"
+                    android:layout_width="wrap_content"
+                    android:layout_height="42dp"
+                    android:layout_marginStart="8dp"
+                    android:text="Remove Model"
+                    android:textColor="@color/status_red"
+                    android:textSize="12sp"
+                    android:visibility="gone"
+                    app:strokeColor="@color/status_red" />
+            </LinearLayout>
 
             <!-- Conditional Model Section: ONLY visible when the selected category has > 1 model -->
             <LinearLayout
@@ -271,9 +302,9 @@
                         style="@style/Widget.Material3.Button.TonalButton"
                         android:layout_width="wrap_content"
                         android:layout_height="44dp"
-                        android:layout_marginStart="6dp"
+                        android:layout_marginStart="4dp"
                         android:minWidth="0dp"
-                        android:paddingHorizontal="12dp"
+                        android:paddingHorizontal="10dp"
                         android:text="+ New" />
 
                     <com.google.android.material.button.MaterialButton
@@ -281,10 +312,21 @@
                         style="?attr/materialButtonOutlinedStyle"
                         android:layout_width="wrap_content"
                         android:layout_height="44dp"
-                        android:layout_marginStart="6dp"
+                        android:layout_marginStart="4dp"
                         android:minWidth="0dp"
-                        android:paddingHorizontal="10dp"
+                        android:paddingHorizontal="8dp"
                         android:text="Rename"
+                        android:visibility="gone" />
+
+                    <ImageButton
+                        android:id="@+id/btnDeleteModel"
+                        android:layout_width="40dp"
+                        android:layout_height="44dp"
+                        android:layout_marginStart="2dp"
+                        android:background="?attr/selectableItemBackgroundBorderless"
+                        android:contentDescription="Remove selected model"
+                        android:padding="6dp"
+                        android:src="@drawable/ic_delete"
                         android:visibility="gone" />
                 </LinearLayout>
             </LinearLayout>

@@ -269,9 +269,21 @@ public class AddEditItemActivity extends AppCompatActivity {
 
         binding.btnAddCategory.setOnClickListener(v -> showCreateCategoryDialog());
         binding.btnRenameCategory.setOnClickListener(v -> showRenameCategoryDialog());
+        binding.btnDeleteCategory.setOnClickListener(v -> confirmDeleteCategory());
         binding.btnEnableModels.setOnClickListener(v -> showAddModelsToCategoryDialog());
+        binding.btnRemoveSingleModel.setOnClickListener(v -> {
+            if (filteredModels.size() == 1) {
+                confirmDeleteModel(filteredModels.get(0));
+            }
+        });
         binding.btnAddModel.setOnClickListener(v -> showAddSingleModelDialog());
         binding.btnRenameModel.setOnClickListener(v -> showRenameModelDialog());
+        binding.btnDeleteModel.setOnClickListener(v -> {
+            ItemModelEntity selected = findSelectedModel();
+            if (selected != null) {
+                confirmDeleteModel(selected);
+            }
+        });
 
         binding.btnPickPhoto.setOnClickListener(v -> imagePickerLauncher.launch("image/*"));
         binding.btnSaveItem.setOnClickListener(v -> validateAndSave());
@@ -343,7 +355,7 @@ public class AddEditItemActivity extends AppCompatActivity {
         } else {
             selectedGroupId = groups.get(targetIndex - 1).groupId;
         }
-        binding.btnRenameCategory.setVisibility(selectedGroupId != null ? View.VISIBLE : View.GONE);
+        updateCategoryActionButtons();
         populateModelSpinner(selectedGroupId, pendingSelectModelId != null ? pendingSelectModelId : selectedModelId);
 
         binding.spGroup.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
@@ -363,7 +375,7 @@ public class AddEditItemActivity extends AppCompatActivity {
                         binding.etStandardPrice.setText(String.format(Locale.US, "%.2f", group.defaultStandardPrice));
                     }
                 }
-                binding.btnRenameCategory.setVisibility(selectedGroupId != null ? View.VISIBLE : View.GONE);
+                updateCategoryActionButtons();
                 populateModelSpinner(selectedGroupId, selectedModelId);
             }
 
@@ -371,6 +383,18 @@ public class AddEditItemActivity extends AppCompatActivity {
             public void onNothingSelected(AdapterView<?> parent) {
             }
         });
+    }
+
+    private void updateCategoryActionButtons() {
+        int vis = selectedGroupId != null ? View.VISIBLE : View.GONE;
+        binding.btnRenameCategory.setVisibility(vis);
+        binding.btnDeleteCategory.setVisibility(vis);
+    }
+
+    private void updateModelActionButtons() {
+        int vis = selectedModelId != null ? View.VISIBLE : View.GONE;
+        binding.btnRenameModel.setVisibility(vis);
+        binding.btnDeleteModel.setVisibility(vis);
     }
 
     /**
@@ -391,7 +415,8 @@ public class AddEditItemActivity extends AppCompatActivity {
         if (groupId == null) {
             selectedModelId = null;
             binding.layoutModelSection.setVisibility(View.GONE);
-            binding.btnEnableModels.setVisibility(View.GONE);
+            binding.layoutSingleModelActions.setVisibility(View.GONE);
+            binding.btnRemoveSingleModel.setVisibility(View.GONE);
             binding.tvModelHint.setVisibility(View.GONE);
             return;
         }
@@ -399,20 +424,25 @@ public class AddEditItemActivity extends AppCompatActivity {
         if (!InventoryRepository.shouldShowModelsForCategory(filteredModels.size())) {
             selectedModelId = null;
             binding.layoutModelSection.setVisibility(View.GONE);
-            binding.btnEnableModels.setVisibility(View.VISIBLE);
+            binding.layoutSingleModelActions.setVisibility(View.VISIBLE);
             binding.tvModelHint.setVisibility(View.VISIBLE);
             if (filteredModels.size() == 1) {
-                binding.tvModelHint.setText("1 model (\"" + filteredModels.get(0).modelName
-                        + "\") saved — add at least 1 more model for models to apply.");
+                String soleModelName = filteredModels.get(0).modelName;
+                binding.tvModelHint.setText("1 model (\"" + soleModelName
+                        + "\") saved — add at least 1 more model for models to apply, or remove it.");
+                binding.btnRemoveSingleModel.setText("Remove \"" + soleModelName + "\"");
+                binding.btnRemoveSingleModel.setVisibility(View.VISIBLE);
             } else {
                 binding.tvModelHint.setText("Single-type category — models only appear when a category has more than one model.");
+                binding.btnRemoveSingleModel.setVisibility(View.GONE);
             }
             return;
         }
 
-        // Category has more than 1 model -> show model selector and rename/add actions.
+        // Category has more than 1 model -> show model selector and rename/add/remove actions.
         binding.layoutModelSection.setVisibility(View.VISIBLE);
-        binding.btnEnableModels.setVisibility(View.GONE);
+        binding.layoutSingleModelActions.setVisibility(View.GONE);
+        binding.btnRemoveSingleModel.setVisibility(View.GONE);
         binding.tvModelHint.setVisibility(View.GONE);
 
         List<String> labels = new ArrayList<>();
@@ -431,7 +461,7 @@ public class AddEditItemActivity extends AppCompatActivity {
         binding.spModel.setAdapter(adapter);
         binding.spModel.setSelection(targetIndex, false);
         selectedModelId = targetIndex == 0 ? null : filteredModels.get(targetIndex - 1).modelId;
-        binding.btnRenameModel.setVisibility(selectedModelId != null ? View.VISIBLE : View.GONE);
+        updateModelActionButtons();
 
         binding.spModel.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
             @Override
@@ -445,7 +475,7 @@ public class AddEditItemActivity extends AppCompatActivity {
                         binding.etStandardPrice.setText(String.format(Locale.US, "%.2f", model.defaultStandardPrice));
                     }
                 }
-                binding.btnRenameModel.setVisibility(selectedModelId != null ? View.VISIBLE : View.GONE);
+                updateModelActionButtons();
             }
 
             @Override
@@ -459,7 +489,7 @@ public class AddEditItemActivity extends AppCompatActivity {
             selectedGroupId = null;
             selectedModelId = null;
             binding.spGroup.setSelection(0, false);
-            binding.btnRenameCategory.setVisibility(View.GONE);
+            updateCategoryActionButtons();
             populateModelSpinner(null, null);
             return;
         }
@@ -468,7 +498,7 @@ public class AddEditItemActivity extends AppCompatActivity {
                 selectedGroupId = targetGroupId;
                 selectedModelId = targetModelId;
                 binding.spGroup.setSelection(i + 1, false);
-                binding.btnRenameCategory.setVisibility(View.VISIBLE);
+                updateCategoryActionButtons();
                 populateModelSpinner(targetGroupId, targetModelId);
                 return;
             }
@@ -779,6 +809,67 @@ public class AddEditItemActivity extends AppCompatActivity {
             });
         }));
         dialog.show();
+    }
+
+    private void confirmDeleteCategory() {
+        ItemGroupEntity current = findSelectedGroup();
+        if (current == null) return;
+
+        new AlertDialog.Builder(this)
+                .setTitle("Remove Category")
+                .setMessage("Remove category \"" + current.groupName + "\" and any models under it?\n\n"
+                        + "Existing inventory items in this category will NOT be deleted — they will become Uncategorized.")
+                .setPositiveButton("Remove", (dialog, which) ->
+                        repository.deleteGroup(current.groupId, new InventoryRepository.ResultCallback<Void>() {
+                            @Override
+                            public void onSuccess(Void unused) {
+                                runOnUiThread(() -> {
+                                    selectedGroupId = null;
+                                    selectedModelId = null;
+                                    pendingSelectGroupId = null;
+                                    pendingSelectModelId = null;
+                                    Toast.makeText(AddEditItemActivity.this,
+                                            "Category \"" + current.groupName + "\" removed.", Toast.LENGTH_SHORT).show();
+                                });
+                            }
+
+                            @Override
+                            public void onError(String message) {
+                                runOnUiThread(() -> Toast.makeText(AddEditItemActivity.this, message, Toast.LENGTH_LONG).show());
+                            }
+                        }))
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void confirmDeleteModel(ItemModelEntity model) {
+        if (model == null) return;
+
+        new AlertDialog.Builder(this)
+                .setTitle("Remove Model")
+                .setMessage("Remove model \"" + model.modelName + "\"?\n\n"
+                        + "Items using this model will stay in their category. If fewer than 2 models remain, model selection will turn off for this category.")
+                .setPositiveButton("Remove", (dialog, which) ->
+                        repository.deleteModel(model.modelId, new InventoryRepository.ResultCallback<Integer>() {
+                            @Override
+                            public void onSuccess(Integer remainingCount) {
+                                runOnUiThread(() -> {
+                                    selectedModelId = null;
+                                    pendingSelectModelId = null;
+                                    String msg = remainingCount <= 1
+                                            ? "Model \"" + model.modelName + "\" removed. Models hidden until 2+ models exist."
+                                            : "Model \"" + model.modelName + "\" removed.";
+                                    Toast.makeText(AddEditItemActivity.this, msg, Toast.LENGTH_SHORT).show();
+                                });
+                            }
+
+                            @Override
+                            public void onError(String message) {
+                                runOnUiThread(() -> Toast.makeText(AddEditItemActivity.this, message, Toast.LENGTH_LONG).show());
+                            }
+                        }))
+                .setNegativeButton("Cancel", null)
+                .show();
     }
 
     private void addModelInputField(LinearLayout container, List<EditText> inputs, String hint) {

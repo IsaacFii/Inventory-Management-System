@@ -471,6 +471,55 @@ public class InventoryRepository {
         });
     }
 
+    /**
+     * Deletes a user-named category (group) and its models.
+     * Existing items in this category remain safe and become Uncategorized (group_id/model_id = NULL).
+     */
+    public void deleteGroup(long groupId, ResultCallback<Void> callback) {
+        AppDatabase.DATABASE_EXECUTOR.execute(() -> {
+            ItemGroupEntity group = inventoryDao.findGroupById(groupId);
+            if (group == null) {
+                callback.onError("Category not found.");
+                return;
+            }
+            try {
+                ruleDao.deleteRulesForGroup(groupId);
+                inventoryDao.deleteGroup(group);
+                callback.onSuccess(null);
+            } catch (Exception e) {
+                callback.onError("Could not remove category: " + e.getMessage());
+            }
+        });
+    }
+
+    /**
+     * Deletes a user-named model.
+     * If removing this model leaves the category with 1 or 0 models, models no longer apply
+     * to that category, so any remaining model_id references on items in that category are cleared.
+     */
+    public void deleteModel(long modelId, ResultCallback<Integer> callback) {
+        AppDatabase.DATABASE_EXECUTOR.execute(() -> {
+            ItemModelEntity model = inventoryDao.findModelById(modelId);
+            if (model == null) {
+                callback.onError("Model not found.");
+                return;
+            }
+            try {
+                long parentGroupId = model.groupId;
+                ruleDao.deleteRulesForModel(modelId);
+                inventoryDao.deleteModel(model);
+
+                int remainingCount = inventoryDao.getModelsForGroupSync(parentGroupId).size();
+                if (!shouldShowModelsForCategory(remainingCount)) {
+                    inventoryDao.clearModelsForGroupItems(parentGroupId, System.currentTimeMillis());
+                }
+                callback.onSuccess(remainingCount);
+            } catch (Exception e) {
+                callback.onError("Could not remove model: " + e.getMessage());
+            }
+        });
+    }
+
     public void addManualRule(String keyword, Long groupId, Long modelId, int priority, ResultCallback<Long> callback) {
         AppDatabase.DATABASE_EXECUTOR.execute(() -> {
             if (keyword == null || keyword.trim().isEmpty()) {

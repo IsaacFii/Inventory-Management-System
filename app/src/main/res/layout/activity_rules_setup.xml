@@ -72,26 +72,45 @@
                     android:text="Add" />
             </LinearLayout>
 
-            <!-- Add Model under Category (active when category has 2+ models) -->
+            <!-- Manage Models under Category (active when category has 2+ models) -->
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="16dp"
-                android:text="2. Add Model Under Category (applies when category has 2+ models)"
+                android:text="2. Select Category (Remove Category or Manage Models)"
                 android:textColor="@color/navy_header"
                 android:textSize="15sp"
                 android:textStyle="bold" />
-
-            <Spinner
-                android:id="@+id/spModelParentGroup"
-                android:layout_width="match_parent"
-                android:layout_height="48dp"
-                android:layout_marginTop="4dp" />
 
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="4dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <Spinner
+                    android:id="@+id/spModelParentGroup"
+                    android:layout_width="0dp"
+                    android:layout_height="48dp"
+                    android:layout_weight="1" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnDeleteGroup"
+                    style="?attr/materialButtonOutlinedStyle"
+                    android:layout_width="wrap_content"
+                    android:layout_height="44dp"
+                    android:layout_marginStart="6dp"
+                    android:text="Remove"
+                    android:textColor="@color/status_red"
+                    android:visibility="gone"
+                    app:strokeColor="@color/status_red" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
                 android:orientation="horizontal">
 
                 <EditText
@@ -116,6 +135,33 @@
                     android:layout_height="48dp"
                     android:layout_marginStart="6dp"
                     android:text="Add" />
+            </LinearLayout>
+
+            <!-- Existing models in selected category with Remove option -->
+            <LinearLayout
+                android:id="@+id/layoutExistingModelsRow"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:visibility="gone">
+
+                <Spinner
+                    android:id="@+id/spExistingModels"
+                    android:layout_width="0dp"
+                    android:layout_height="48dp"
+                    android:layout_weight="1" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnDeleteModel"
+                    style="?attr/materialButtonOutlinedStyle"
+                    android:layout_width="wrap_content"
+                    android:layout_height="44dp"
+                    android:layout_marginStart="6dp"
+                    android:text="Remove Model"
+                    android:textColor="@color/status_red"
+                    app:strokeColor="@color/status_red" />
             </LinearLayout>
 
             <!-- Add Custom OCR Classification Keyword Rule -->
