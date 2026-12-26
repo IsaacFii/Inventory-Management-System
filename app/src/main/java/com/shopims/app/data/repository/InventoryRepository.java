@@ -13,18 +13,48 @@ import com.shopims.app.data.local.entity.ReportModels;
 import com.shopims.app.domain.classifier.ClassificationResult;
 import com.shopims.app.domain.classifier.SmartClassifier;
 
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.UUID;
 
 /**
- * Manages inventory items, optional Groups/Models, and the self-updating OCR Knowledge Base.
+ * Manages inventory items, constant user-named Categories (Groups), conditional Models
+ * (only active when a category has more than one model), and the self-updating OCR Knowledge Base.
  */
 public class InventoryRepository {
 
     public interface ResultCallback<T> {
         void onSuccess(T result);
         void onError(String message);
+    }
+
+    /**
+     * Models only come into play when a category has more than one model.
+     */
+    public static boolean shouldShowModelsForCategory(int modelCount) {
+        return modelCount > 1;
+    }
+
+    /**
+     * Trims and deduplicates (case-insensitively) a list of user-supplied category/model names.
+     */
+    public static List<String> normalizeUniqueNames(List<String> rawNames) {
+        List<String> result = new ArrayList<>();
+        if (rawNames == null) return result;
+        Set<String> seen = new LinkedHashSet<>();
+        for (String raw : rawNames) {
+            if (raw == null) continue;
+            String trimmed = raw.trim();
+            if (trimmed.isEmpty()) continue;
+            String key = trimmed.toLowerCase(Locale.ROOT);
+            if (seen.add(key)) {
+                result.add(trimmed);
+            }
+        }
+        return result;
     }
 
     private final InventoryDao inventoryDao;
@@ -106,6 +136,15 @@ public class InventoryRepository {
             if (item.distinguishingNote != null && item.distinguishingNote.trim().isEmpty()) {
                 item.distinguishingNote = null;
             }
+            // Enforce category/model rule: models only apply when a category has more than one model.
+            if (item.groupId == null) {
+                item.modelId = null;
+            } else if (item.modelId != null) {
+                int modelCount = inventoryDao.getModelsForGroupSync(item.groupId).size();
+                if (!shouldShowModelsForCategory(modelCount)) {
+                    item.modelId = null;
+                }
+            }
             item.updatedAt = System.currentTimeMillis();
 
             try {
@@ -133,7 +172,24 @@ public class InventoryRepository {
                 inventoryDao.deleteItem(item);
                 callback.onSuccess(null);
             } catch (Exception e) {
-                callback.onError("Cannot delete item linked to existing sales or returns.");
+                callback.onError("Cannot remove item linked to existing sales or returns.");
+            }
+        });
+    }
+
+    public void deleteItemById(long itemId, ResultCallback<Void> callback) {
+        AppDatabase.DATABASE_EXECUTOR.execute(() -> {
+            ItemEntity item = inventoryDao.findItemById(itemId);
+            if (item == null) {
+                callback.onError("Item not found.");
+                return;
+            }
+            try {
+                ruleDao.deleteRulesForItem(item.itemId);
+                inventoryDao.deleteItem(item);
+                callback.onSuccess(null);
+            } catch (Exception e) {
+                callback.onError("Cannot remove item linked to existing sales or returns.");
             }
         });
     }
@@ -201,32 +257,100 @@ public class InventoryRepository {
         });
     }
 
-    // --- Groups, Models, and Rules Management (Admin Setup) ---
+    // --- Categories (Groups), Models, and Rules Management ---
 
     public void addGroup(String name, String description, Double defaultPrice, ResultCallback<Long> callback) {
+        addGroupWithModels(name, description, defaultPrice, null, callback);
+    }
+
+    /**
+     * Creates a user-named category and optionally attaches models (only if 2+ unique models are supplied).
+     */
+    public void addGroupWithModels(
+            String name,
+            String description,
+            Double defaultPrice,
+            List<String> modelNames,
+            ResultCallback<Long> callback
+    ) {
         AppDatabase.DATABASE_EXECUTOR.execute(() -> {
             if (name == null || name.trim().isEmpty()) {
-                callback.onError("Group name is required.");
+                callback.onError("Category name is required.");
+                return;
+            }
+            List<String> cleanedModels = normalizeUniqueNames(modelNames);
+            if (cleanedModels.size() == 1) {
+                callback.onError("Models only apply when a category has more than one model. Enter at least 2 models or leave blank.");
                 return;
             }
             try {
+                long now = System.currentTimeMillis();
                 ItemGroupEntity group = new ItemGroupEntity();
                 group.groupName = name.trim();
                 group.description = description == null ? null : description.trim();
                 group.defaultStandardPrice = (defaultPrice != null && defaultPrice > 0) ? defaultPrice : null;
-                group.createdAt = System.currentTimeMillis();
-                long id = inventoryDao.insertGroup(group);
+                group.createdAt = now;
+                long groupId = inventoryDao.insertGroup(group);
 
-                // Seed a base OCR rule for the group name automatically.
+                // Seed a base OCR rule for the category name automatically.
                 ClassificationRuleEntity rule = new ClassificationRuleEntity();
                 rule.keywordPattern = group.groupName.toLowerCase(Locale.ROOT);
-                rule.targetGroupId = id;
+                rule.targetGroupId = groupId;
                 rule.priority = 10;
                 ruleDao.insertRule(rule);
 
-                callback.onSuccess(id);
+                for (String modelName : cleanedModels) {
+                    ItemModelEntity model = new ItemModelEntity();
+                    model.groupId = groupId;
+                    model.modelName = modelName;
+                    model.createdAt = now;
+                    long modelId = inventoryDao.insertModel(model);
+
+                    ClassificationRuleEntity modelRule = new ClassificationRuleEntity();
+                    modelRule.keywordPattern = modelName.toLowerCase(Locale.ROOT);
+                    modelRule.targetGroupId = groupId;
+                    modelRule.targetModelId = modelId;
+                    modelRule.priority = 20;
+                    ruleDao.insertRule(modelRule);
+                }
+
+                callback.onSuccess(groupId);
             } catch (Exception e) {
-                callback.onError("Group already exists or could not be saved.");
+                callback.onError("Category already exists or could not be saved.");
+            }
+        });
+    }
+
+    public void renameGroup(long groupId, String newName, ResultCallback<Void> callback) {
+        AppDatabase.DATABASE_EXECUTOR.execute(() -> {
+            if (newName == null || newName.trim().isEmpty()) {
+                callback.onError("Category name is required.");
+                return;
+            }
+            String trimmed = newName.trim();
+            ItemGroupEntity group = inventoryDao.findGroupById(groupId);
+            if (group == null) {
+                callback.onError("Category not found.");
+                return;
+            }
+            ItemGroupEntity existing = inventoryDao.findGroupByName(trimmed);
+            if (existing != null && existing.groupId != groupId) {
+                callback.onError("A category with that name already exists.");
+                return;
+            }
+            try {
+                group.groupName = trimmed;
+                inventoryDao.updateGroup(group);
+
+                ClassificationRuleEntity rule = new ClassificationRuleEntity();
+                rule.keywordPattern = trimmed.toLowerCase(Locale.ROOT);
+                rule.targetGroupId = groupId;
+                rule.priority = 10;
+                ruleDao.insertRule(rule);
+
+                callback.onSuccess(null);
+            } catch (Exception e) {
+                callback.onError("Could not rename category: " + e.getMessage());
             }
         });
     }
@@ -237,9 +361,17 @@ public class InventoryRepository {
                 callback.onError("Model name is required.");
                 return;
             }
+            String trimmed = modelName.trim();
+            List<ItemModelEntity> existing = inventoryDao.getModelsForGroupSync(groupId);
+            for (ItemModelEntity m : existing) {
+                if (m.modelName.equalsIgnoreCase(trimmed)) {
+                    callback.onError("That model already exists in this category.");
+                    return;
+                }
+            }
             ItemModelEntity model = new ItemModelEntity();
             model.groupId = groupId;
-            model.modelName = modelName.trim();
+            model.modelName = trimmed;
             model.defaultStandardPrice = (defaultPrice != null && defaultPrice > 0) ? defaultPrice : null;
             model.createdAt = System.currentTimeMillis();
             long id = inventoryDao.insertModel(model);
@@ -253,6 +385,89 @@ public class InventoryRepository {
             ruleDao.insertRule(rule);
 
             callback.onSuccess(id);
+        });
+    }
+
+    /**
+     * Adds one or more user-named models to an existing category, enforcing that the category
+     * ends up with at least 2 models so models meaningfully come into play.
+     */
+    public void addModelsToGroup(long groupId, List<String> modelNames, ResultCallback<List<Long>> callback) {
+        AppDatabase.DATABASE_EXECUTOR.execute(() -> {
+            List<ItemModelEntity> existing = inventoryDao.getModelsForGroupSync(groupId);
+            Set<String> existingLower = new LinkedHashSet<>();
+            for (ItemModelEntity m : existing) {
+                existingLower.add(m.modelName.trim().toLowerCase(Locale.ROOT));
+            }
+
+            List<String> cleaned = normalizeUniqueNames(modelNames);
+            List<String> toInsert = new ArrayList<>();
+            for (String candidate : cleaned) {
+                if (!existingLower.contains(candidate.toLowerCase(Locale.ROOT))) {
+                    toInsert.add(candidate);
+                }
+            }
+
+            if (toInsert.isEmpty()) {
+                callback.onError("Enter at least one new model name.");
+                return;
+            }
+            if (!shouldShowModelsForCategory(existing.size() + toInsert.size())) {
+                callback.onError("A category must have at least 2 models for models to apply.");
+                return;
+            }
+
+            List<Long> insertedIds = new ArrayList<>();
+            long now = System.currentTimeMillis();
+            for (String modelName : toInsert) {
+                ItemModelEntity model = new ItemModelEntity();
+                model.groupId = groupId;
+                model.modelName = modelName;
+                model.createdAt = now;
+                long id = inventoryDao.insertModel(model);
+                insertedIds.add(id);
+
+                ClassificationRuleEntity rule = new ClassificationRuleEntity();
+                rule.keywordPattern = modelName.toLowerCase(Locale.ROOT);
+                rule.targetGroupId = groupId;
+                rule.targetModelId = id;
+                rule.priority = 20;
+                ruleDao.insertRule(rule);
+            }
+            callback.onSuccess(insertedIds);
+        });
+    }
+
+    public void renameModel(long modelId, String newName, ResultCallback<Void> callback) {
+        AppDatabase.DATABASE_EXECUTOR.execute(() -> {
+            if (newName == null || newName.trim().isEmpty()) {
+                callback.onError("Model name is required.");
+                return;
+            }
+            String trimmed = newName.trim();
+            ItemModelEntity model = inventoryDao.findModelById(modelId);
+            if (model == null) {
+                callback.onError("Model not found.");
+                return;
+            }
+            List<ItemModelEntity> siblings = inventoryDao.getModelsForGroupSync(model.groupId);
+            for (ItemModelEntity sibling : siblings) {
+                if (sibling.modelId != modelId && sibling.modelName.equalsIgnoreCase(trimmed)) {
+                    callback.onError("Another model in this category already has that name.");
+                    return;
+                }
+            }
+            model.modelName = trimmed;
+            inventoryDao.updateModel(model);
+
+            ClassificationRuleEntity rule = new ClassificationRuleEntity();
+            rule.keywordPattern = trimmed.toLowerCase(Locale.ROOT);
+            rule.targetGroupId = model.groupId;
+            rule.targetModelId = modelId;
+            rule.priority = 20;
+            ruleDao.insertRule(rule);
+
+            callback.onSuccess(null);
         });
     }
 
@@ -301,6 +516,13 @@ public class InventoryRepository {
             usbc65.createdAt = now;
             long usbc65Id = inventoryDao.insertModel(usbc65);
 
+            ItemModelEntity usbc20 = new ItemModelEntity();
+            usbc20.groupId = chargersId;
+            usbc20.modelName = "USB-C 20W";
+            usbc20.defaultStandardPrice = 20.00;
+            usbc20.createdAt = now;
+            long usbc20Id = inventoryDao.insertModel(usbc20);
+
             ItemGroupEntity cables = new ItemGroupEntity();
             cables.groupName = "Cables";
             cables.description = "Data and charging cables";
@@ -318,6 +540,7 @@ public class InventoryRepository {
             insertStarterRule("charger", chargersId, null, 10);
             insertStarterRule("adapter", chargersId, null, 10);
             insertStarterRule("65w", chargersId, usbc65Id, 25);
+            insertStarterRule("20w", chargersId, usbc20Id, 25);
             insertStarterRule("usb-c", chargersId, usbc65Id, 20);
             insertStarterRule("cable", cablesId, null, 10);
             insertStarterRule("water", bevId, null, 10);

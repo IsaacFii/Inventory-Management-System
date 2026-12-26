@@ -11,6 +11,7 @@ import android.widget.Toast;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.appcompat.app.AlertDialog;
 import androidx.fragment.app.Fragment;
 import androidx.lifecycle.ViewModelProvider;
 import androidx.recyclerview.widget.LinearLayoutManager;
@@ -28,8 +29,9 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Inventory catalog screen filterable by All, Uncategorized, Group, or Model.
- * Tapping an item edits it; tapping "Sell" launches checkout (with look-alike protection).
+ * Inventory catalog screen filterable by constant Categories and conditional Models
+ * (model filter appears only when the selected category has more than one model).
+ * Tapping an item edits it; tapping "Sell" launches checkout; tapping delete removes it.
  */
 public class InventoryFragment extends Fragment {
 
@@ -69,6 +71,11 @@ public class InventoryFragment extends Fragment {
             public void onQuickSellClick(ReportModels.ItemDisplayRow row) {
                 handleSellRequest(row);
             }
+
+            @Override
+            public void onDeleteClick(ReportModels.ItemDisplayRow row) {
+                confirmRemoveItem(row);
+            }
         });
 
         binding.rvInventory.setLayoutManager(new LinearLayoutManager(requireContext()));
@@ -96,12 +103,44 @@ public class InventoryFragment extends Fragment {
         });
     }
 
+    private void confirmRemoveItem(ReportModels.ItemDisplayRow row) {
+        new AlertDialog.Builder(requireContext())
+                .setTitle("Remove Item from Catalog")
+                .setMessage("Remove \"" + row.itemName + "\" from your inventory catalog? This cannot be undone.")
+                .setPositiveButton("Remove", (dialog, which) ->
+                        viewModel.getRepository().deleteItemById(row.itemId, new InventoryRepository.ResultCallback<Void>() {
+                            @Override
+                            public void onSuccess(Void unused) {
+                                if (!isAdded()) return;
+                                requireActivity().runOnUiThread(() ->
+                                        Toast.makeText(requireContext(), "Removed \"" + row.itemName + "\" from catalog.", Toast.LENGTH_SHORT).show());
+                            }
+
+                            @Override
+                            public void onError(String message) {
+                                if (!isAdded()) return;
+                                requireActivity().runOnUiThread(() ->
+                                        Toast.makeText(requireContext(), message, Toast.LENGTH_LONG).show());
+                            }
+                        }))
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
     private void setupGroupSpinner() {
         List<String> labels = new ArrayList<>();
         labels.add("All Categories");
         labels.add("Uncategorized Only");
-        for (ItemGroupEntity g : allGroups) {
+        int selectionIndex = 0;
+        if (selectedGroupFilter == InventoryViewModel.FILTER_UNCATEGORIZED) {
+            selectionIndex = 1;
+        }
+        for (int i = 0; i < allGroups.size(); i++) {
+            ItemGroupEntity g = allGroups.get(i);
             labels.add(g.groupName);
+            if (g.groupId == selectedGroupFilter) {
+                selectionIndex = i + 2;
+            }
         }
 
         ArrayAdapter<String> spinnerAdapter = new ArrayAdapter<>(
@@ -109,7 +148,9 @@ public class InventoryFragment extends Fragment {
                 android.R.layout.simple_spinner_dropdown_item,
                 labels
         );
+        binding.spFilterGroup.setOnItemSelectedListener(null);
         binding.spFilterGroup.setAdapter(spinnerAdapter);
+        binding.spFilterGroup.setSelection(selectionIndex, false);
         binding.spFilterGroup.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
             @Override
             public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
@@ -129,17 +170,42 @@ public class InventoryFragment extends Fragment {
             public void onNothingSelected(AdapterView<?> parent) {
             }
         });
+        setupModelSpinner();
     }
 
+    /**
+     * Categories remain constant, while the model filter only comes into play when
+     * the selected category has more than one model.
+     */
     private void setupModelSpinner() {
         visibleModels.clear();
+        if (selectedGroupFilter > 0) {
+            for (ItemModelEntity model : allModels) {
+                if (model.groupId == selectedGroupFilter) {
+                    visibleModels.add(model);
+                }
+            }
+        }
+
+        if (!InventoryRepository.shouldShowModelsForCategory(visibleModels.size())) {
+            binding.spFilterModel.setVisibility(View.GONE);
+            binding.spFilterModel.setOnItemSelectedListener(null);
+            if (selectedModelId != null) {
+                selectedModelId = null;
+                viewModel.setFilter(selectedGroupFilter, null);
+            }
+            return;
+        }
+
+        binding.spFilterModel.setVisibility(View.VISIBLE);
         List<String> labels = new ArrayList<>();
         labels.add("All Models");
-
-        for (ItemModelEntity model : allModels) {
-            if (selectedGroupFilter <= 0 || model.groupId == selectedGroupFilter) {
-                visibleModels.add(model);
-                labels.add(model.modelName);
+        int selectionIndex = 0;
+        for (int i = 0; i < visibleModels.size(); i++) {
+            ItemModelEntity model = visibleModels.get(i);
+            labels.add(model.modelName);
+            if (selectedModelId != null && model.modelId == selectedModelId) {
+                selectionIndex = i + 1;
             }
         }
 
@@ -148,7 +214,9 @@ public class InventoryFragment extends Fragment {
                 android.R.layout.simple_spinner_dropdown_item,
                 labels
         );
+        binding.spFilterModel.setOnItemSelectedListener(null);
         binding.spFilterModel.setAdapter(spinnerAdapter);
+        binding.spFilterModel.setSelection(selectionIndex, false);
         binding.spFilterModel.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
             @Override
             public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {

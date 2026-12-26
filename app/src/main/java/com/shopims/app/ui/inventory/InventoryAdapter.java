@@ -26,6 +26,7 @@ public class InventoryAdapter extends RecyclerView.Adapter<InventoryAdapter.Item
     public interface ItemClickListener {
         void onItemClick(ReportModels.ItemDisplayRow row);
         void onQuickSellClick(ReportModels.ItemDisplayRow row);
+        void onDeleteClick(ReportModels.ItemDisplayRow row);
     }
 
     private final List<ReportModels.ItemDisplayRow> items = new ArrayList<>();
@@ -121,6 +122,7 @@ public class InventoryAdapter extends RecyclerView.Adapter<InventoryAdapter.Item
 
             binding.getRoot().setOnClickListener(v -> listener.onItemClick(row));
             binding.btnQuickSellRow.setOnClickListener(v -> listener.onQuickSellClick(row));
+            binding.btnDeleteRow.setOnClickListener(v -> listener.onDeleteClick(row));
         }
     }
 }

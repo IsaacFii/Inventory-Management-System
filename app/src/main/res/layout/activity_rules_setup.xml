@@ -32,12 +32,12 @@
                 android:layout_height="48dp"
                 android:text="Load Starter Categories &amp; OCR Rules (Optional)" />
 
-            <!-- Add Group -->
+            <!-- Add Category -->
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="14dp"
-                android:text="1. Add Product Group"
+                android:text="1. Add User-Named Category"
                 android:textColor="@color/navy_header"
                 android:textSize="15sp"
                 android:textStyle="bold" />
@@ -53,7 +53,7 @@
                     android:layout_width="0dp"
                     android:layout_height="48dp"
                     android:layout_weight="2"
-                    android:hint="Group Name (e.g., Chargers)" />
+                    android:hint="Category Name (e.g., Chargers)" />
 
                 <EditText
                     android:id="@+id/etGroupDefaultPrice"
@@ -72,12 +72,12 @@
                     android:text="Add" />
             </LinearLayout>
 
-            <!-- Add Model under Group -->
+            <!-- Add Model under Category (active when category has 2+ models) -->
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="16dp"
-                android:text="2. Add Model Under Group"
+                android:text="2. Add Model Under Category (applies when category has 2+ models)"
                 android:textColor="@color/navy_header"
                 android:textSize="15sp"
                 android:textStyle="bold" />

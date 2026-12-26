@@ -8,6 +8,7 @@ import static org.junit.Assert.assertTrue;
 
 import com.shopims.app.data.local.entity.ClassificationRuleEntity;
 import com.shopims.app.data.local.entity.ItemEntity;
+import com.shopims.app.data.repository.InventoryRepository;
 import com.shopims.app.data.repository.SalesRepository;
 import com.shopims.app.domain.classifier.ClassificationResult;
 import com.shopims.app.domain.classifier.SmartClassifier;
@@ -17,12 +18,14 @@ import org.junit.Test;
 
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.List;
 
 /**
  * Unit tests verifying core Version 1.0 QA acceptance requirements:
  * - TC-01: Salted cryptographic password hashing & verification
  * - TC-03: Smart OCR classification, uncategorized fallback, and look-alike twin detection
  * - TC-04: Standard Price vs. Dynamic Lowered Price override math
+ * - Category/Model grouping rules (models only come into play when a category has > 1 model)
  */
 public class ShopImsBusinessLogicTest {
 
@@ -103,5 +106,21 @@ public class ShopImsBusinessLogicTest {
         // Standard price checked: Qty 3 of $50 -> 150.00
         double standardTotal = SalesRepository.calculateLineTotal(50.0, true, 42.0, 3);
         assertEquals(150.0, standardTotal, 0.001);
+    }
+
+    @Test
+    public void categoryModels_onlyApplyWhenCategoryHasMoreThanOneModel() {
+        assertFalse(InventoryRepository.shouldShowModelsForCategory(0));
+        assertFalse(InventoryRepository.shouldShowModelsForCategory(1));
+        assertTrue(InventoryRepository.shouldShowModelsForCategory(2));
+        assertTrue(InventoryRepository.shouldShowModelsForCategory(5));
+    }
+
+    @Test
+    public void normalizeUniqueNames_trimsAndDeduplicatesCaseInsensitively() {
+        List<String> cleaned = InventoryRepository.normalizeUniqueNames(
+                Arrays.asList("  USB-C 65W ", "", "usb-c 65w", "USB-C 20W", null, "  ")
+        );
+        assertEquals(Arrays.asList("USB-C 65W", "USB-C 20W"), cleaned);
     }
 }

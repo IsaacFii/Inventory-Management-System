@@ -4,13 +4,22 @@ import android.Manifest;
 import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Bundle;
+import android.text.InputType;
 import android.view.View;
 import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
+import android.widget.Button;
+import android.widget.CheckBox;
+import android.widget.EditText;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
 import android.widget.Toast;
 
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
+import androidx.annotation.NonNull;
+import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.content.ContextCompat;
 
@@ -37,9 +46,11 @@ import java.util.Locale;
 /**
  * Add or Edit an inventory item.
  * Supports:
- * - Manual Entry OR Live CameraX + ML Kit OCR Auto-Classification toggle
- * - Optional Group & Model (defaults cleanly to Uncategorized)
- * - Auto-fill default standard price from Group/Model while enforcing Standard Price > 0 (TC-02)
+ * - Manual Entry OR Manual Camera Capture (user taps Capture Picture; never automatic)
+ * - Constant user-named Categories and conditional user-named Models (models only appear
+ *   when a category has more than one model)
+ * - Auto-fill default standard price from Category/Model while enforcing Standard Price > 0 (TC-02)
+ * - Removing existing items from the catalog with confirmation
  * - Look-alike group tag, distinguishing note, and local reference thumbnail photo
  */
 public class AddEditItemActivity extends AppCompatActivity {
@@ -57,17 +68,22 @@ public class AddEditItemActivity extends AppCompatActivity {
     private final List<ItemModelEntity> filteredModels = new ArrayList<>();
 
     private long editingItemId = 0L;
+    private boolean existingItemLoaded = false;
+    private boolean modelsLoaded = false;
     private Long selectedGroupId = null;
     private Long selectedModelId = null;
+    private Long pendingSelectGroupId = null;
+    private Long pendingSelectModelId = null;
     private String selectedImagePath = null;
     private boolean suppressAutoPriceFill = false;
+    private boolean isCapturingPhoto = false;
 
     private final ActivityResultLauncher<String> cameraPermLauncher =
             registerForActivityResult(new ActivityResultContracts.RequestPermission(), granted -> {
                 if (granted) {
-                    startOcrScanner();
+                    startManualCamera();
                 } else {
-                    Toast.makeText(this, "Camera permission is required for OCR scanning.", Toast.LENGTH_SHORT).show();
+                    Toast.makeText(this, "Camera permission is required to capture pictures.", Toast.LENGTH_SHORT).show();
                     binding.toggleInputMode.check(R.id.btnModeManual);
                 }
             });
@@ -104,6 +120,7 @@ public class AddEditItemActivity extends AppCompatActivity {
         editingItemId = getIntent().getLongExtra(EXTRA_ITEM_ID, 0L);
         if (editingItemId > 0) {
             binding.toolbar.setTitle("Edit Inventory Item");
+            binding.btnDeleteItem.setVisibility(View.VISIBLE);
         }
 
         setupModeToggle();
@@ -116,49 +133,108 @@ public class AddEditItemActivity extends AppCompatActivity {
             if (!isChecked) return;
             if (checkedId == R.id.btnModeCameraScan) {
                 binding.cardCameraOcr.setVisibility(View.VISIBLE);
+                resetCameraPreviewUi();
                 if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA)
                         == PackageManager.PERMISSION_GRANTED) {
-                    startOcrScanner();
+                    startManualCamera();
                 } else {
                     cameraPermLauncher.launch(Manifest.permission.CAMERA);
                 }
             } else {
                 binding.cardCameraOcr.setVisibility(View.GONE);
                 if (cameraOcrHelper != null) {
-                    cameraOcrHelper.pauseScanning();
+                    cameraOcrHelper.stopCamera();
                 }
             }
         });
     }
 
-    private void startOcrScanner() {
+    /**
+     * Starts live camera preview ONLY. Picture capture and OCR happen strictly
+     * when the user taps the Capture Picture button (never automatically).
+     */
+    private void startManualCamera() {
         if (cameraOcrHelper == null) {
             cameraOcrHelper = new CameraOcrHelper(this);
         }
-        cameraOcrHelper.resumeScanning();
-        cameraOcrHelper.startCamera(this, binding.previewViewAdd, new CameraOcrHelper.OcrListener() {
-            @Override
-            public void onTextDetected(String detectedText) {
-                // Pause briefly while classifying so we don't overwrite the form rapidly.
-                cameraOcrHelper.pauseScanning();
-                repository.classifyOcrText(detectedText, new InventoryRepository.ResultCallback<ClassificationResult>() {
-                    @Override
-                    public void onSuccess(ClassificationResult result) {
-                        runOnUiThread(() -> applyOcrClassification(detectedText, result));
-                    }
+        binding.tvOcrStatus.setText("Frame the item or label, then tap Capture Picture.");
+        cameraOcrHelper.startManualCaptureCamera(this, binding.previewViewAdd, message ->
+                runOnUiThread(() -> Toast.makeText(AddEditItemActivity.this, message, Toast.LENGTH_SHORT).show()));
+    }
 
-                    @Override
-                    public void onError(String message) {
-                        cameraOcrHelper.resumeScanning();
-                    }
-                });
+    private void captureManualPhoto() {
+        if (isCapturingPhoto || cameraOcrHelper == null) return;
+
+        File dir = new File(getFilesDir(), "product_photos");
+        if (!dir.exists() && !dir.mkdirs()) {
+            Toast.makeText(this, "Could not prepare photo storage.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        File dest = new File(dir, "item_" + System.currentTimeMillis() + ".jpg");
+
+        isCapturingPhoto = true;
+        binding.btnCapturePhoto.setEnabled(false);
+        binding.btnCapturePhoto.setText("Capturing...");
+        binding.tvOcrStatus.setText("Capturing picture...");
+
+        cameraOcrHelper.capturePhotoAndRunOcr(dest, new CameraOcrHelper.ManualCaptureCallback() {
+            @Override
+            public void onPhotoCaptured(@NonNull File photoFile, @NonNull String detectedText) {
+                isCapturingPhoto = false;
+                binding.btnCapturePhoto.setEnabled(true);
+                binding.btnCapturePhoto.setText("Capture Picture");
+
+                selectedImagePath = photoFile.getAbsolutePath();
+                Glide.with(AddEditItemActivity.this).load(photoFile).centerCrop().into(binding.ivPhotoPreview);
+                Glide.with(AddEditItemActivity.this).load(photoFile).centerCrop().into(binding.ivCapturedPreview);
+
+                binding.previewViewAdd.setVisibility(View.GONE);
+                binding.ivCapturedPreview.setVisibility(View.VISIBLE);
+                binding.btnCapturePhoto.setVisibility(View.GONE);
+                binding.btnRetakePhoto.setVisibility(View.VISIBLE);
+
+                if (!detectedText.isEmpty()) {
+                    binding.tvOcrStatus.setText("Picture captured! Reading label text...");
+                    repository.classifyOcrText(detectedText, new InventoryRepository.ResultCallback<ClassificationResult>() {
+                        @Override
+                        public void onSuccess(ClassificationResult result) {
+                            runOnUiThread(() -> applyOcrClassification(detectedText, result));
+                        }
+
+                        @Override
+                        public void onError(String message) {
+                            runOnUiThread(() -> {
+                                audioFeedback.playSuccessCue();
+                                binding.tvOcrStatus.setText("Picture captured! Review or enter details below.");
+                            });
+                        }
+                    });
+                } else {
+                    audioFeedback.playSuccessCue();
+                    binding.tvOcrStatus.setText("Picture captured! No label text detected — enter details below.");
+                }
             }
 
             @Override
-            public void onCameraError(String message) {
-                runOnUiThread(() -> Toast.makeText(AddEditItemActivity.this, message, Toast.LENGTH_SHORT).show());
+            public void onCaptureError(@NonNull String message) {
+                isCapturingPhoto = false;
+                binding.btnCapturePhoto.setEnabled(true);
+                binding.btnCapturePhoto.setText("Capture Picture");
+                binding.tvOcrStatus.setText("Capture failed. Try tapping Capture Picture again.");
+                Toast.makeText(AddEditItemActivity.this, message, Toast.LENGTH_SHORT).show();
             }
         });
+    }
+
+    private void resetCameraPreviewUi() {
+        isCapturingPhoto = false;
+        binding.ivCapturedPreview.setVisibility(View.GONE);
+        binding.previewViewAdd.setVisibility(View.VISIBLE);
+        binding.btnRetakePhoto.setVisibility(View.GONE);
+        binding.btnCapturePhoto.setVisibility(View.VISIBLE);
+        binding.btnCapturePhoto.setEnabled(true);
+        binding.btnCapturePhoto.setText("Capture Picture");
+        binding.tvOcrStatus.setText("Frame the item or label, then tap Capture Picture.");
     }
 
     private void applyOcrClassification(String rawText, ClassificationResult result) {
@@ -172,13 +248,16 @@ public class AddEditItemActivity extends AppCompatActivity {
 
         if (result.detectedGroupId != null) {
             selectGroupInSpinner(result.detectedGroupId, result.detectedModelId);
-            binding.tvOcrStatus.setText("Auto-classified from label: \"" + firstLine + "\"");
+            binding.tvOcrStatus.setText("Picture captured & matched label: \"" + firstLine + "\"");
         } else {
-            binding.tvOcrStatus.setText("Scanned \"" + firstLine + "\" — defaulted to Uncategorized.");
+            binding.tvOcrStatus.setText("Picture captured! Detected \"" + firstLine + "\".");
         }
     }
 
     private void setupButtons() {
+        binding.btnCapturePhoto.setOnClickListener(v -> captureManualPhoto());
+        binding.btnRetakePhoto.setOnClickListener(v -> resetCameraPreviewUi());
+
         binding.btnVoiceName.setOnClickListener(v -> {
             if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
                     == PackageManager.PERMISSION_GRANTED) {
@@ -188,8 +267,15 @@ public class AddEditItemActivity extends AppCompatActivity {
             }
         });
 
+        binding.btnAddCategory.setOnClickListener(v -> showCreateCategoryDialog());
+        binding.btnRenameCategory.setOnClickListener(v -> showRenameCategoryDialog());
+        binding.btnEnableModels.setOnClickListener(v -> showAddModelsToCategoryDialog());
+        binding.btnAddModel.setOnClickListener(v -> showAddSingleModelDialog());
+        binding.btnRenameModel.setOnClickListener(v -> showRenameModelDialog());
+
         binding.btnPickPhoto.setOnClickListener(v -> imagePickerLauncher.launch("image/*"));
         binding.btnSaveItem.setOnClickListener(v -> validateAndSave());
+        binding.btnDeleteItem.setOnClickListener(v -> confirmDeleteItem());
     }
 
     private void startVoiceNameInput() {
@@ -216,7 +302,8 @@ public class AddEditItemActivity extends AppCompatActivity {
             groups.clear();
             if (loadedGroups != null) groups.addAll(loadedGroups);
             populateGroupSpinner();
-            if (editingItemId > 0) {
+            if (editingItemId > 0 && !existingItemLoaded) {
+                existingItemLoaded = true;
                 loadExistingItem();
             }
         });
@@ -224,31 +311,59 @@ public class AddEditItemActivity extends AppCompatActivity {
         repository.observeAllModels().observe(this, loadedModels -> {
             allModels.clear();
             if (loadedModels != null) allModels.addAll(loadedModels);
-            populateModelSpinner(selectedGroupId, selectedModelId);
+            modelsLoaded = true;
+            Long targetModel = pendingSelectModelId != null ? pendingSelectModelId : selectedModelId;
+            pendingSelectModelId = null;
+            populateModelSpinner(selectedGroupId, targetModel);
         });
     }
 
     private void populateGroupSpinner() {
+        Long targetGroupId = pendingSelectGroupId != null ? pendingSelectGroupId : selectedGroupId;
+        pendingSelectGroupId = null;
+
         List<String> labels = new ArrayList<>();
         labels.add("None (Uncategorized)");
-        for (ItemGroupEntity g : groups) {
+        int targetIndex = 0;
+        for (int i = 0; i < groups.size(); i++) {
+            ItemGroupEntity g = groups.get(i);
             labels.add(g.groupName);
+            if (targetGroupId != null && g.groupId == targetGroupId) {
+                targetIndex = i + 1;
+            }
         }
+
         ArrayAdapter<String> adapter = new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, labels);
+        binding.spGroup.setOnItemSelectedListener(null);
         binding.spGroup.setAdapter(adapter);
+        binding.spGroup.setSelection(targetIndex, false);
+        if (targetIndex == 0) {
+            selectedGroupId = null;
+            selectedModelId = null;
+        } else {
+            selectedGroupId = groups.get(targetIndex - 1).groupId;
+        }
+        binding.btnRenameCategory.setVisibility(selectedGroupId != null ? View.VISIBLE : View.GONE);
+        populateModelSpinner(selectedGroupId, pendingSelectModelId != null ? pendingSelectModelId : selectedModelId);
+
         binding.spGroup.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
             @Override
             public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
+                Long previousGroupId = selectedGroupId;
                 if (position == 0) {
                     selectedGroupId = null;
                     selectedModelId = null;
                 } else {
                     ItemGroupEntity group = groups.get(position - 1);
                     selectedGroupId = group.groupId;
+                    if (previousGroupId == null || !previousGroupId.equals(selectedGroupId)) {
+                        selectedModelId = null;
+                    }
                     if (!suppressAutoPriceFill && group.defaultStandardPrice != null && isPriceEmpty()) {
                         binding.etStandardPrice.setText(String.format(Locale.US, "%.2f", group.defaultStandardPrice));
                     }
                 }
+                binding.btnRenameCategory.setVisibility(selectedGroupId != null ? View.VISIBLE : View.GONE);
                 populateModelSpinner(selectedGroupId, selectedModelId);
             }
 
@@ -258,27 +373,66 @@ public class AddEditItemActivity extends AppCompatActivity {
         });
     }
 
+    /**
+     * Models only come into play when the selected category has MORE THAN ONE model.
+     * For categories with 0 or 1 models, the model dropdown stays hidden and the user
+     * can optionally add models (requiring 2+ total) if this category has multiple models.
+     */
     private void populateModelSpinner(Long groupId, Long preselectModelId) {
         filteredModels.clear();
-        List<String> labels = new ArrayList<>();
-        labels.add("None");
-
-        int targetIndex = 0;
         if (groupId != null) {
             for (ItemModelEntity m : allModels) {
                 if (m.groupId == groupId) {
                     filteredModels.add(m);
-                    labels.add(m.modelName);
-                    if (preselectModelId != null && m.modelId == preselectModelId) {
-                        targetIndex = filteredModels.size();
-                    }
                 }
             }
         }
 
+        if (groupId == null) {
+            selectedModelId = null;
+            binding.layoutModelSection.setVisibility(View.GONE);
+            binding.btnEnableModels.setVisibility(View.GONE);
+            binding.tvModelHint.setVisibility(View.GONE);
+            return;
+        }
+
+        if (!InventoryRepository.shouldShowModelsForCategory(filteredModels.size())) {
+            selectedModelId = null;
+            binding.layoutModelSection.setVisibility(View.GONE);
+            binding.btnEnableModels.setVisibility(View.VISIBLE);
+            binding.tvModelHint.setVisibility(View.VISIBLE);
+            if (filteredModels.size() == 1) {
+                binding.tvModelHint.setText("1 model (\"" + filteredModels.get(0).modelName
+                        + "\") saved — add at least 1 more model for models to apply.");
+            } else {
+                binding.tvModelHint.setText("Single-type category — models only appear when a category has more than one model.");
+            }
+            return;
+        }
+
+        // Category has more than 1 model -> show model selector and rename/add actions.
+        binding.layoutModelSection.setVisibility(View.VISIBLE);
+        binding.btnEnableModels.setVisibility(View.GONE);
+        binding.tvModelHint.setVisibility(View.GONE);
+
+        List<String> labels = new ArrayList<>();
+        labels.add("Select Model (Optional)");
+        int targetIndex = 0;
+        for (int i = 0; i < filteredModels.size(); i++) {
+            ItemModelEntity m = filteredModels.get(i);
+            labels.add(m.modelName);
+            if (preselectModelId != null && m.modelId == preselectModelId) {
+                targetIndex = i + 1;
+            }
+        }
+
         ArrayAdapter<String> adapter = new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, labels);
+        binding.spModel.setOnItemSelectedListener(null);
         binding.spModel.setAdapter(adapter);
-        binding.spModel.setSelection(targetIndex);
+        binding.spModel.setSelection(targetIndex, false);
+        selectedModelId = targetIndex == 0 ? null : filteredModels.get(targetIndex - 1).modelId;
+        binding.btnRenameModel.setVisibility(selectedModelId != null ? View.VISIBLE : View.GONE);
+
         binding.spModel.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
             @Override
             public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
@@ -291,6 +445,7 @@ public class AddEditItemActivity extends AppCompatActivity {
                         binding.etStandardPrice.setText(String.format(Locale.US, "%.2f", model.defaultStandardPrice));
                     }
                 }
+                binding.btnRenameModel.setVisibility(selectedModelId != null ? View.VISIBLE : View.GONE);
             }
 
             @Override
@@ -301,19 +456,383 @@ public class AddEditItemActivity extends AppCompatActivity {
 
     private void selectGroupInSpinner(Long targetGroupId, Long targetModelId) {
         if (targetGroupId == null) {
-            binding.spGroup.setSelection(0);
+            selectedGroupId = null;
+            selectedModelId = null;
+            binding.spGroup.setSelection(0, false);
+            binding.btnRenameCategory.setVisibility(View.GONE);
+            populateModelSpinner(null, null);
             return;
         }
         for (int i = 0; i < groups.size(); i++) {
             if (groups.get(i).groupId == targetGroupId) {
                 selectedGroupId = targetGroupId;
                 selectedModelId = targetModelId;
-                binding.spGroup.setSelection(i + 1);
+                binding.spGroup.setSelection(i + 1, false);
+                binding.btnRenameCategory.setVisibility(View.VISIBLE);
                 populateModelSpinner(targetGroupId, targetModelId);
                 return;
             }
         }
     }
+
+    // --- User-Named Category & Model Dialogs ---
+
+    private void showCreateCategoryDialog() {
+        int pad = dpToPx(16);
+        ScrollView scrollView = new ScrollView(this);
+        LinearLayout container = new LinearLayout(this);
+        container.setOrientation(LinearLayout.VERTICAL);
+        container.setPadding(pad, pad, pad, pad);
+        scrollView.addView(container);
+
+        EditText etCategoryName = new EditText(this);
+        etCategoryName.setHint("Category Name * (e.g., Headphones)");
+        etCategoryName.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_WORDS);
+        container.addView(etCategoryName);
+
+        EditText etDefaultPrice = new EditText(this);
+        etDefaultPrice.setHint("Default Standard Price (Optional)");
+        etDefaultPrice.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
+        container.addView(etDefaultPrice);
+
+        CheckBox cbHasMultipleModels = new CheckBox(this);
+        cbHasMultipleModels.setText("This category has more than one model");
+        container.addView(cbHasMultipleModels);
+
+        LinearLayout modelsContainer = new LinearLayout(this);
+        modelsContainer.setOrientation(LinearLayout.VERTICAL);
+        modelsContainer.setVisibility(View.GONE);
+        container.addView(modelsContainer);
+
+        TextView tvModelsHelp = new TextView(this);
+        tvModelsHelp.setText("Name at least 2 models for this category:");
+        tvModelsHelp.setPadding(0, dpToPx(8), 0, dpToPx(4));
+        modelsContainer.addView(tvModelsHelp);
+
+        List<EditText> modelInputs = new ArrayList<>();
+        addModelInputField(modelsContainer, modelInputs, "Model 1 Name");
+        addModelInputField(modelsContainer, modelInputs, "Model 2 Name");
+
+        Button btnAddMoreModel = new Button(this);
+        btnAddMoreModel.setText("+ Add Another Model");
+        btnAddMoreModel.setOnClickListener(v ->
+                addModelInputField(modelsContainer, modelInputs, "Model " + (modelInputs.size() + 1) + " Name"));
+        modelsContainer.addView(btnAddMoreModel);
+
+        cbHasMultipleModels.setOnCheckedChangeListener((btn, checked) ->
+                modelsContainer.setVisibility(checked ? View.VISIBLE : View.GONE));
+
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle("New Category")
+                .setView(scrollView)
+                .setPositiveButton("Create", null)
+                .setNegativeButton("Cancel", null)
+                .create();
+
+        dialog.setOnShowListener(d -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            String categoryName = etCategoryName.getText().toString().trim();
+            if (categoryName.isEmpty()) {
+                etCategoryName.setError("Enter a category name.");
+                return;
+            }
+            Double defaultPrice = parseOptionalDouble(etDefaultPrice.getText().toString().trim());
+            List<String> modelNames = new ArrayList<>();
+            if (cbHasMultipleModels.isChecked()) {
+                for (EditText input : modelInputs) {
+                    modelNames.add(input.getText().toString());
+                }
+                List<String> uniqueModels = InventoryRepository.normalizeUniqueNames(modelNames);
+                if (!InventoryRepository.shouldShowModelsForCategory(uniqueModels.size())) {
+                    Toast.makeText(this, "Enter at least 2 different model names, or uncheck multiple models.", Toast.LENGTH_LONG).show();
+                    return;
+                }
+                modelNames = uniqueModels;
+            }
+
+            repository.addGroupWithModels(categoryName, null, defaultPrice, modelNames, new InventoryRepository.ResultCallback<Long>() {
+                @Override
+                public void onSuccess(Long newGroupId) {
+                    runOnUiThread(() -> {
+                        pendingSelectGroupId = newGroupId;
+                        pendingSelectModelId = null;
+                        dialog.dismiss();
+                        Toast.makeText(AddEditItemActivity.this, "Category \"" + categoryName + "\" created.", Toast.LENGTH_SHORT).show();
+                    });
+                }
+
+                @Override
+                public void onError(String message) {
+                    runOnUiThread(() -> Toast.makeText(AddEditItemActivity.this, message, Toast.LENGTH_LONG).show());
+                }
+            });
+        }));
+
+        dialog.show();
+    }
+
+    private void showRenameCategoryDialog() {
+        ItemGroupEntity current = findSelectedGroup();
+        if (current == null) return;
+
+        EditText etNewName = new EditText(this);
+        etNewName.setText(current.groupName);
+        etNewName.setSelection(current.groupName.length());
+        etNewName.setHint("Category Name");
+        etNewName.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_WORDS);
+
+        LinearLayout wrapper = wrapDialogInput(etNewName);
+
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle("Rename Category")
+                .setView(wrapper)
+                .setPositiveButton("Rename", null)
+                .setNegativeButton("Cancel", null)
+                .create();
+
+        dialog.setOnShowListener(d -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            String newName = etNewName.getText().toString().trim();
+            if (newName.isEmpty()) {
+                etNewName.setError("Category name cannot be empty.");
+                return;
+            }
+            long groupId = current.groupId;
+            repository.renameGroup(groupId, newName, new InventoryRepository.ResultCallback<Void>() {
+                @Override
+                public void onSuccess(Void unused) {
+                    runOnUiThread(() -> {
+                        pendingSelectGroupId = groupId;
+                        pendingSelectModelId = selectedModelId;
+                        dialog.dismiss();
+                        Toast.makeText(AddEditItemActivity.this, "Category renamed to \"" + newName + "\".", Toast.LENGTH_SHORT).show();
+                    });
+                }
+
+                @Override
+                public void onError(String message) {
+                    runOnUiThread(() -> Toast.makeText(AddEditItemActivity.this, message, Toast.LENGTH_LONG).show());
+                }
+            });
+        }));
+        dialog.show();
+    }
+
+    private void showAddModelsToCategoryDialog() {
+        ItemGroupEntity current = findSelectedGroup();
+        if (current == null) return;
+
+        int pad = dpToPx(16);
+        ScrollView scrollView = new ScrollView(this);
+        LinearLayout container = new LinearLayout(this);
+        container.setOrientation(LinearLayout.VERTICAL);
+        container.setPadding(pad, pad, pad, pad);
+        scrollView.addView(container);
+
+        int existingCount = filteredModels.size();
+        TextView tvIntro = new TextView(this);
+        if (existingCount == 1) {
+            tvIntro.setText("Existing model: \"" + filteredModels.get(0).modelName
+                    + "\". Name at least 1 more model so \"" + current.groupName + "\" has multiple models:");
+        } else {
+            tvIntro.setText("Name at least 2 models for \"" + current.groupName + "\":");
+        }
+        container.addView(tvIntro);
+
+        List<EditText> modelInputs = new ArrayList<>();
+        int initialFields = Math.max(1, 2 - existingCount);
+        for (int i = 0; i < initialFields; i++) {
+            addModelInputField(container, modelInputs, "Model " + (existingCount + i + 1) + " Name");
+        }
+
+        Button btnAddMore = new Button(this);
+        btnAddMore.setText("+ Add Another Model");
+        btnAddMore.setOnClickListener(v ->
+                addModelInputField(container, modelInputs, "Model " + (existingCount + modelInputs.size() + 1) + " Name"));
+        container.addView(btnAddMore);
+
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle("Add Models to " + current.groupName)
+                .setView(scrollView)
+                .setPositiveButton("Save Models", null)
+                .setNegativeButton("Cancel", null)
+                .create();
+
+        dialog.setOnShowListener(d -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            List<String> entered = new ArrayList<>();
+            for (EditText input : modelInputs) {
+                entered.add(input.getText().toString());
+            }
+            long groupId = current.groupId;
+            repository.addModelsToGroup(groupId, entered, new InventoryRepository.ResultCallback<List<Long>>() {
+                @Override
+                public void onSuccess(List<Long> insertedIds) {
+                    runOnUiThread(() -> {
+                        pendingSelectGroupId = groupId;
+                        pendingSelectModelId = insertedIds != null && !insertedIds.isEmpty() ? insertedIds.get(0) : null;
+                        dialog.dismiss();
+                        Toast.makeText(AddEditItemActivity.this, "Models added to \"" + current.groupName + "\".", Toast.LENGTH_SHORT).show();
+                    });
+                }
+
+                @Override
+                public void onError(String message) {
+                    runOnUiThread(() -> Toast.makeText(AddEditItemActivity.this, message, Toast.LENGTH_LONG).show());
+                }
+            });
+        }));
+        dialog.show();
+    }
+
+    private void showAddSingleModelDialog() {
+        ItemGroupEntity current = findSelectedGroup();
+        if (current == null) return;
+
+        int pad = dpToPx(16);
+        LinearLayout container = new LinearLayout(this);
+        container.setOrientation(LinearLayout.VERTICAL);
+        container.setPadding(pad, pad, pad, pad);
+
+        EditText etModelName = new EditText(this);
+        etModelName.setHint("Model Name *");
+        etModelName.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_WORDS);
+        container.addView(etModelName);
+
+        EditText etModelPrice = new EditText(this);
+        etModelPrice.setHint("Default Standard Price (Optional)");
+        etModelPrice.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
+        container.addView(etModelPrice);
+
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle("New Model in " + current.groupName)
+                .setView(container)
+                .setPositiveButton("Add", null)
+                .setNegativeButton("Cancel", null)
+                .create();
+
+        dialog.setOnShowListener(d -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            String modelName = etModelName.getText().toString().trim();
+            if (modelName.isEmpty()) {
+                etModelName.setError("Enter a model name.");
+                return;
+            }
+            Double defaultPrice = parseOptionalDouble(etModelPrice.getText().toString().trim());
+            long groupId = current.groupId;
+            repository.addModel(groupId, modelName, defaultPrice, new InventoryRepository.ResultCallback<Long>() {
+                @Override
+                public void onSuccess(Long modelId) {
+                    runOnUiThread(() -> {
+                        pendingSelectGroupId = groupId;
+                        pendingSelectModelId = modelId;
+                        dialog.dismiss();
+                        Toast.makeText(AddEditItemActivity.this, "Model \"" + modelName + "\" added.", Toast.LENGTH_SHORT).show();
+                    });
+                }
+
+                @Override
+                public void onError(String message) {
+                    runOnUiThread(() -> Toast.makeText(AddEditItemActivity.this, message, Toast.LENGTH_LONG).show());
+                }
+            });
+        }));
+        dialog.show();
+    }
+
+    private void showRenameModelDialog() {
+        ItemModelEntity current = findSelectedModel();
+        if (current == null) return;
+
+        EditText etNewName = new EditText(this);
+        etNewName.setText(current.modelName);
+        etNewName.setSelection(current.modelName.length());
+        etNewName.setHint("Model Name");
+        etNewName.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_WORDS);
+
+        LinearLayout wrapper = wrapDialogInput(etNewName);
+
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle("Rename Model")
+                .setView(wrapper)
+                .setPositiveButton("Rename", null)
+                .setNegativeButton("Cancel", null)
+                .create();
+
+        dialog.setOnShowListener(d -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            String newName = etNewName.getText().toString().trim();
+            if (newName.isEmpty()) {
+                etNewName.setError("Model name cannot be empty.");
+                return;
+            }
+            long modelId = current.modelId;
+            repository.renameModel(modelId, newName, new InventoryRepository.ResultCallback<Void>() {
+                @Override
+                public void onSuccess(Void unused) {
+                    runOnUiThread(() -> {
+                        pendingSelectModelId = modelId;
+                        dialog.dismiss();
+                        Toast.makeText(AddEditItemActivity.this, "Model renamed to \"" + newName + "\".", Toast.LENGTH_SHORT).show();
+                    });
+                }
+
+                @Override
+                public void onError(String message) {
+                    runOnUiThread(() -> Toast.makeText(AddEditItemActivity.this, message, Toast.LENGTH_LONG).show());
+                }
+            });
+        }));
+        dialog.show();
+    }
+
+    private void addModelInputField(LinearLayout container, List<EditText> inputs, String hint) {
+        EditText et = new EditText(this);
+        et.setHint(hint);
+        et.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_WORDS);
+        inputs.add(et);
+        int insertIndex = container.getChildCount();
+        // Keep the "+ Add Another Model" button at the bottom of the container.
+        if (insertIndex > 0 && container.getChildAt(insertIndex - 1) instanceof Button) {
+            insertIndex -= 1;
+        }
+        container.addView(et, insertIndex);
+    }
+
+    private LinearLayout wrapDialogInput(EditText input) {
+        int pad = dpToPx(16);
+        LinearLayout wrapper = new LinearLayout(this);
+        wrapper.setOrientation(LinearLayout.VERTICAL);
+        wrapper.setPadding(pad, pad, pad, pad);
+        wrapper.addView(input);
+        return wrapper;
+    }
+
+    private ItemGroupEntity findSelectedGroup() {
+        if (selectedGroupId == null) return null;
+        for (ItemGroupEntity g : groups) {
+            if (g.groupId == selectedGroupId) return g;
+        }
+        return null;
+    }
+
+    private ItemModelEntity findSelectedModel() {
+        if (selectedModelId == null) return null;
+        for (ItemModelEntity m : filteredModels) {
+            if (m.modelId == selectedModelId) return m;
+        }
+        return null;
+    }
+
+    private Double parseOptionalDouble(String text) {
+        if (text == null || text.isEmpty()) return null;
+        try {
+            return Double.parseDouble(text);
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
+    private int dpToPx(int dp) {
+        return Math.round(dp * getResources().getDisplayMetrics().density);
+    }
+
+    // --- Existing Item Loading & Deletion ---
 
     private void loadExistingItem() {
         repository.loadItemById(editingItemId, new InventoryRepository.ResultCallback<ItemEntity>() {
@@ -329,7 +848,10 @@ public class AddEditItemActivity extends AppCompatActivity {
                     binding.etDistinguishingNote.setText(item.distinguishingNote != null ? item.distinguishingNote : "");
                     selectedImagePath = item.imagePath;
                     if (selectedImagePath != null && !selectedImagePath.isEmpty()) {
-                        Glide.with(AddEditItemActivity.this).load(new File(selectedImagePath)).into(binding.ivPhotoPreview);
+                        Glide.with(AddEditItemActivity.this).load(new File(selectedImagePath)).centerCrop().into(binding.ivPhotoPreview);
+                    }
+                    if (!modelsLoaded) {
+                        pendingSelectModelId = item.modelId;
                     }
                     selectGroupInSpinner(item.groupId, item.modelId);
                     suppressAutoPriceFill = false;
@@ -340,6 +862,42 @@ public class AddEditItemActivity extends AppCompatActivity {
             public void onError(String message) {
             }
         });
+    }
+
+    private void confirmDeleteItem() {
+        if (editingItemId <= 0) return;
+        String itemName = binding.etItemName.getText() != null
+                ? binding.etItemName.getText().toString().trim()
+                : "this item";
+        if (itemName.isEmpty()) itemName = "this item";
+
+        new AlertDialog.Builder(this)
+                .setTitle("Remove Item from Catalog")
+                .setMessage("Remove \"" + itemName + "\" from your inventory catalog? This cannot be undone.")
+                .setPositiveButton("Remove", (dialog, which) -> {
+                    binding.btnDeleteItem.setEnabled(false);
+                    binding.btnSaveItem.setEnabled(false);
+                    repository.deleteItemById(editingItemId, new InventoryRepository.ResultCallback<Void>() {
+                        @Override
+                        public void onSuccess(Void unused) {
+                            runOnUiThread(() -> {
+                                Toast.makeText(AddEditItemActivity.this, "Item removed from catalog.", Toast.LENGTH_SHORT).show();
+                                finish();
+                            });
+                        }
+
+                        @Override
+                        public void onError(String message) {
+                            runOnUiThread(() -> {
+                                binding.btnDeleteItem.setEnabled(true);
+                                binding.btnSaveItem.setEnabled(true);
+                                Toast.makeText(AddEditItemActivity.this, message, Toast.LENGTH_LONG).show();
+                            });
+                        }
+                    });
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
     }
 
     private boolean isPriceEmpty() {
@@ -418,7 +976,10 @@ public class AddEditItemActivity extends AppCompatActivity {
         item.itemName = name;
         item.skuCode = sku;
         item.groupId = selectedGroupId; // Nullable = Uncategorized
-        item.modelId = selectedModelId;
+        // Only save a model if the category has more than one model.
+        item.modelId = InventoryRepository.shouldShowModelsForCategory(filteredModels.size())
+                ? selectedModelId
+                : null;
         item.standardPrice = price;
         item.stockQuantity = stockQty;
         item.lookAlikeGroupTag = binding.etLookAlikeTag.getText() != null
